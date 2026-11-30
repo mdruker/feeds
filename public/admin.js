@@ -249,3 +249,86 @@ document.getElementById('news-post-uri').addEventListener('input', (e) => {
 
 // Load initial data
 loadUserData()
+// Jetstream instances
+function formatLag(ms) {
+  if (ms === null || ms === undefined) return '—'
+  if (ms < 120000) return `${Math.round(ms / 1000)}s`
+  if (ms < 7200000) return `${Math.round(ms / 60000)}m`
+  return `${(ms / 3600000).toFixed(1)}h`
+}
+
+let jetstreamMeasurements = {}
+
+async function loadJetstream() {
+  const response = await fetch('/api/jetstream')
+  if (!response.ok) {
+    document.getElementById('jetstream-status').textContent = 'Could not load jetstream status'
+    return
+  }
+  const { active, contentLagMs, sources } = await response.json()
+  const activeSource = sources.find((src) => src.service === active)
+  document.getElementById('jetstream-status').textContent =
+    `Reading from ${activeSource ? activeSource.label : active}, content lag ${formatLag(contentLagMs)}`
+
+  const body = document.getElementById('jetstream-sources')
+  body.replaceChildren(...sources.map((src) => {
+    const row = document.createElement('tr')
+    const name = document.createElement('td')
+    name.textContent = src.label
+    const lag = document.createElement('td')
+    const measurement = jetstreamMeasurements[src.service]
+    lag.textContent = measurement ? (measurement.error ? 'error' : formatLag(measurement.lagMs)) : '—'
+    if (measurement?.error) lag.title = measurement.error
+    const action = document.createElement('td')
+    if (src.service === active) {
+      action.textContent = 'active'
+    } else {
+      const button = document.createElement('button')
+      button.className = 'compact-button'
+      button.textContent = 'Switch'
+      button.addEventListener('click', () => switchJetstream(src, button))
+      action.appendChild(button)
+    }
+    row.append(name, lag, action)
+    return row
+  }))
+}
+
+async function switchJetstream(src, button) {
+  if (!confirm(`Switch the worker to ${src.label}?`)) return
+  button.disabled = true
+  button.textContent = 'Switching…'
+  try {
+    const response = await fetch('/api/jetstream/switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ service: src.service }),
+    })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error || 'Switch failed')
+    showToast(`Switched to ${src.label} (lag ${formatLag(data.lagMs)}); the worker picks it up within a few seconds`)
+  } catch (error) {
+    showToast(error.message, true)
+  }
+  await loadJetstream()
+}
+
+document.getElementById('jetstream-measure').addEventListener('click', async (e) => {
+  const button = e.target
+  button.disabled = true
+  button.textContent = 'Measuring…'
+  try {
+    const response = await fetch('/api/jetstream/measure', { method: 'POST' })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error || 'Measuring failed')
+    jetstreamMeasurements = Object.fromEntries(data.measurements.map((m) => [m.service, m]))
+    await loadJetstream()
+  } catch (error) {
+    showToast(error.message, true)
+  } finally {
+    button.disabled = false
+    button.textContent = 'Measure lag'
+  }
+})
+
+loadJetstream()

@@ -23,6 +23,8 @@ export type SubState = {
   service: string
   cursor: number
   restart: number | undefined
+  active: boolean | null
+  content_time_us: number | null
 }
 
 export type Actor = {

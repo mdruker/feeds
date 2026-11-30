@@ -10,6 +10,7 @@ import { sessionHasAdminPermission } from './utils'
 import { allShortnames } from '../algos'
 import * as followingMinus from '../algos/following-minus'
 import { sql } from 'kysely'
+import { PUBLIC_SOURCES, activeService, measureLag, switchCursorUs } from '../util/jetstream'
 
 type Session = { did: string }
 
@@ -371,6 +372,77 @@ export const webRouter = (ctx: AppContext) => {
       console.error('Error creating news post:', error)
       return res.status(500).json({ error: 'Internal server error' })
     }
+  }))
+
+  async function requireAdmin(req: express.Request, res: express.Response): Promise<boolean> {
+    if (!(await getSessionAgent(req, res, ctx))) {
+      res.status(401).json({ error: 'Not logged in' })
+      return false
+    }
+    if (!(await sessionHasAdminPermission(req, res, ctx))) {
+      res.status(403).json({ error: 'Need admin permission' })
+      return false
+    }
+    return true
+  }
+
+  router.get('/api/jetstream', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    const rows = await ctx.db.selectFrom('sub_state').selectAll().execute()
+    const active = activeService(rows)
+    const activeRow = rows.find((row) => row.service === active)
+
+    return res.json({
+      active,
+      contentLagMs: activeRow?.content_time_us ? Date.now() - activeRow.content_time_us / 1000 : null,
+      sources: PUBLIC_SOURCES,
+    })
+  }))
+
+  router.post('/api/jetstream/measure', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    return res.json({ measurements: await Promise.all(PUBLIC_SOURCES.map((src) => measureLag(src))) })
+  }))
+
+  // Points the worker at another instance, with a cursor that resumes at the
+  // content we last committed. The worker notices within a few seconds.
+  router.post('/api/jetstream/switch', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    const target = PUBLIC_SOURCES.find((src) => src.service === req.body?.service)
+    if (!target) {
+      return res.status(400).json({ error: 'Unknown jetstream instance' })
+    }
+
+    const rows = await ctx.db.selectFrom('sub_state').selectAll().execute()
+    const current = activeService(rows)
+    if (current === target.service) {
+      return res.status(400).json({ error: 'Already using that instance' })
+    }
+    const contentTimeUs = rows.find((row) => row.service === current)?.content_time_us
+    if (!contentTimeUs) {
+      return res.status(409).json({ error: 'The worker has not recorded a content time yet; try again after it processes a batch' })
+    }
+
+    const measurement = await measureLag(target)
+    if (measurement.lagMs === undefined) {
+      return res.status(502).json({ error: `Could not measure ${target.label}: ${measurement.error ?? 'no posts received'}` })
+    }
+
+    const cursor = switchCursorUs(contentTimeUs, measurement.lagMs)
+    await ctx.db.transaction().execute(async (trx) => {
+      await trx.updateTable('sub_state').set({ active: null }).execute()
+      await trx
+        .insertInto('sub_state')
+        .values({ service: target.service, cursor, active: true, content_time_us: contentTimeUs })
+        .onDuplicateKeyUpdate({ cursor, active: true, restart: undefined, content_time_us: contentTimeUs })
+        .execute()
+    })
+
+    console.log(`Admin switched jetstream to ${target.label} at cursor ${cursor} (measured lag ${Math.round(measurement.lagMs / 1000)}s)`)
+    return res.json({ success: true, cursor, lagMs: measurement.lagMs })
   }))
 
   // OAuth metadata

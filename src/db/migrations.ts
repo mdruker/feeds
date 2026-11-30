@@ -298,3 +298,19 @@ migrations['007'] = {
       .execute()
   },
 }
+
+migrations['008'] = {
+  async up(db: Kysely<unknown>) {
+    // Which jetstream instance the worker reads from (set from the admin panel),
+    // and the createdAt time of the content its cursor has reached, which is
+    // what lets a switch pick a matching cursor on another instance.
+    await db.schema
+      .alterTable('sub_state')
+      .addColumn('active', 'boolean')
+      .execute()
+    await db.schema
+      .alterTable('sub_state')
+      .addColumn('content_time_us', 'bigint')
+      .execute()
+  },
+}

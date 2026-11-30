@@ -4,32 +4,34 @@ import type { Record as RepostRecord } from '../lexicon/types/app/bsky/feed/repo
 import type { Record as LikeRecord } from '../lexicon/types/app/bsky/feed/like'
 import type { Record as FollowRecord } from '../lexicon/types/app/bsky/graph/follow'
 import { Database } from '../db/database'
-import { Jetstream, CommitType, CommitEvent, IdentityEvent } from '@skyware/jetstream'
-import WebSocket, { OPEN } from 'ws'
-import { Semaphore } from 'async-mutex'
-import Queue from 'yocto-queue'
-import { sql } from 'kysely'
-
-const semaphore = new Semaphore(128)
-
-const JETSTREAM_ENDPOINT = 'wss://jetstream2.us-east.bsky.network/subscribe'
-
-// The collections addOpsByType handles. Identity events arrive regardless.
-const WANTED_COLLECTIONS = [ids.AppBskyFeedPost, ids.AppBskyFeedRepost, ids.AppBskyFeedLike, ids.AppBskyGraphFollow]
+import {
+  JetstreamSource,
+  activeService,
+  StreamEvent,
+  batchEvents,
+  liveEvents,
+  medianLagMs,
+  source,
+} from './jetstream'
 
 const BATCH_SIZE = 10000
 const MAX_WAIT_MS = 10000
 
-// Jetstream is high volume, so a stretch of total silence means the connection
-// is dead even if the socket still looks fine. See the reconnect check below.
-const IDLE_RECONNECT_MS = 30000
+// How often to check the DB for a switch or restart requested from the admin panel.
+const CONTROL_POLL_MS = 10000
+
+// The collections addOpsByType handles. Identity events arrive regardless.
+const WANTED_COLLECTIONS = [ids.AppBskyFeedPost, ids.AppBskyFeedRepost, ids.AppBskyFeedLike, ids.AppBskyGraphFollow]
+
+type ActiveSource = { src: JetstreamSource, cursor?: number }
 
 export abstract class FirehoseSubscriptionBase {
-  public jetstream!: Jetstream // assigned in run()
-  private closedByUs = false
   private stopping = false
+  private abort?: AbortController
   private stopped?: Promise<void>
-  private onStopped?: () => void
+  // Set by a restart request: the cursor to reconnect from, read before an
+  // in-flight batch could overwrite it.
+  private cursorOverride?: number
 
   constructor(public db: Database) {}
 
@@ -37,162 +39,100 @@ export abstract class FirehoseSubscriptionBase {
 
   async run() {
     this.stopping = false
-    this.stopped = new Promise((resolve) => { this.onStopped = resolve })
-    let lastSuccessfulCursor = await this.getCursor()
-    const eventQueue = new Queue<JetstreamEvent>()
-    let lastEventAt = performance.now()
-
-    this.jetstream = new Jetstream({
-      ws: WebSocket,
-      cursor: lastSuccessfulCursor,
-      endpoint: JETSTREAM_ENDPOINT,
-      wantedCollections: WANTED_COLLECTIONS,
-    })
-
-    this.jetstream.on('open', async () => {
-      console.log('Jetstream opening')
-    })
-
-    this.jetstream.on('close', async () => {
-      console.log('Jetstream closing')
-    })
-
-    this.jetstream.on('error', async (error, cursor) => {
-      console.log(`Jetstream error at ${cursor}`, error)
-    })
-
-    const throttleIfBacklogged = () => {
-      if (eventQueue.size > BATCH_SIZE * 3 && this.jetstream.ws?.readyState == OPEN) {
-        console.log('Too many events in queue, closing jetstream')
-        this.closedByUs = true
-        this.jetstream.close()
-      }
-    }
-
-    this.jetstream.on('commit', (event) => {
-      lastEventAt = performance.now()
-      eventQueue.enqueue({
-        timeUs: event.time_us,
-        identityEvent: undefined,
-        commitEvent: event
-      })
-
-      throttleIfBacklogged()
-    })
-
-    this.jetstream.on('identity', (event) => {
-      lastEventAt = performance.now()
-      eventQueue.enqueue({
-        timeUs: event.time_us,
-        identityEvent: event,
-        commitEvent: undefined
-      })
-
-      throttleIfBacklogged()
-    })
-
-    const processQueue = async () => {
-      let t0: number = performance.now()
-      let opsByType: OperationsByType = opsByTypeClean()
-
-      while (!this.stopping) {
-        if (eventQueue.size === 0) {
-          // TODO: understand why this is necessary
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
-
-        const event = eventQueue.dequeue()
-        if (event) {
-          let batchRaceWon = false
-          await semaphore.acquire().then(async ([value, release]) => {
-            if (opsByType.opsProcessed === 0) {
-              console.log(`Starting firehose batch at time ${event.timeUs}`)
-              t0 = performance.now()
-            }
-            addOpsByType(event, opsByType)
-
-            batchRaceWon = true
-            release()
-          })
-          if (!batchRaceWon) {
-            console.log(`Lost a race to process a batch`)
-          }
-        }
-
-        if (opsByType.opsProcessed > 0
-          && (opsByType.opsProcessed >= BATCH_SIZE || performance.now() - t0 > MAX_WAIT_MS)) {
-          let t1 = performance.now()
-
-          // handleOpsWithRetry only rejects on shutdown — errors are retried
-          // internally, so a batch is never dropped. Cursor advances on success.
-          let handledHere = false
-          let lagMs: number | undefined
-          await semaphore.acquire().then(async ([value, release]) => {
-            await this.transactionalHandleOpsWithRetry(opsByType)
-              .then(() => {
-                lastSuccessfulCursor = opsByType.cursor
-                lagMs = contentLagMs(opsByType)
-                opsByType = opsByTypeClean()
-
-                handledHere = true
-              })
-              .finally(() => {
-                release()
-              })
-          })
-
-          if (handledHere) {
-            let t2 = performance.now()
-            await this.updateDbCursorAndCheckForRestart(lastSuccessfulCursor!!)
-            console.log(`Processed batch in ${Math.round(t1 - t0)} ms (fetching) and ${Math.round(t2 - t1)} ms (handling), updated cursor to ${lastSuccessfulCursor}, content lag ${formatLag(lagMs)}`)
-
-            // partysocket reconnects on its own after a drop, and its
-            // readyState reads CLOSED for the 1-10s it spends backing off
-            if (this.closedByUs && eventQueue.size < BATCH_SIZE) {
-              this.restartJetstream()
-            }
-          } else {
-            console.log(`Lost a race to handle a batch`)
-          }
-        }
-
-        if (!this.stopping
-          && eventQueue.size === 0
-          && performance.now() - lastEventAt > IDLE_RECONNECT_MS) {
-          const idleSeconds = Math.round((performance.now() - lastEventAt) / 1000)
-          console.log(`No jetstream events for ${idleSeconds}s — reconnecting`)
-          lastEventAt = performance.now()
-          // Resume from the last committed batch: anything after it rolled back,
-          // and re-delivered records are idempotent.
-          this.jetstream.cursor = lastSuccessfulCursor
-          this.restartJetstream()
-        }
-      }
-    }
-
-    console.log(`Starting jetstream.`)
-    this.jetstream.cursor = lastSuccessfulCursor
-    this.jetstream.start()
+    let onStopped!: () => void
+    this.stopped = new Promise((resolve) => { onStopped = resolve })
 
     // finally so a pending stop() (and the shutdown drain awaiting it) can't
-    // hang if processQueue throws.
+    // hang if consuming throws.
     try {
-      await processQueue()
+      while (!this.stopping) {
+        await this.consume(await this.getActiveSource())
+      }
     } finally {
-      this.onStopped?.()
+      onStopped()
     }
   }
 
-  // Closing first clears partysocket's reconnect flag, so existing instance
-  // can't quietly reconnect.
-  private restartJetstream(): void {
+  // Streams from one instance until stopped, or until a switch or restart
+  // aborts it so run() can reconnect.
+  private async consume({ src, cursor }: ActiveSource) {
+    const abort = new AbortController()
+    this.abort = abort
+    const poll = setInterval(() => this.checkControl(src, abort), CONTROL_POLL_MS)
+    console.log(`Connecting to jetstream ${src.label} from cursor ${cursor}`)
+
     try {
-      this.jetstream.close()
+      const events = liveEvents(src, { collections: WANTED_COLLECTIONS, cursor, signal: abort.signal })
+      for await (const batch of batchEvents(events, { maxSize: BATCH_SIZE, maxWaitMs: MAX_WAIT_MS })) {
+        const t0 = performance.now()
+        const ops = opsByTypeClean()
+        for (const event of batch) {
+          addOpsByType(event, ops)
+        }
+
+        // Only rejects on shutdown: errors are retried internally, so a batch is
+        // never dropped. The cursor advances only after it commits.
+        await this.transactionalHandleOpsWithRetry(ops)
+
+        const lagMs = contentLagMs(ops)
+        await this.saveCursor(src, ops.cursor!, lagMs)
+        console.log(`Processed batch of ${batch.length} events in ${Math.round(performance.now() - t0)} ms, updated cursor to ${ops.cursor}, content lag ${formatLag(lagMs)}`)
+      }
     } catch (err) {
-      console.error('jetstream close:', err)
+      if (!abort.signal.aborted) throw err
+    } finally {
+      clearInterval(poll)
+      abort.abort()
     }
-    this.closedByUs = false
-    this.jetstream.start()
+  }
+
+  private async checkControl(current: JetstreamSource, abort: AbortController) {
+    try {
+      const active = await this.getActiveSource()
+      if (active.src.service !== current.service) {
+        console.log(`Switching jetstream from ${current.label} to ${active.src.label}`)
+        abort.abort()
+        return
+      }
+
+      const row = await this.db
+        .selectFrom('sub_state')
+        .selectAll()
+        .where('service', '=', current.service)
+        .executeTakeFirst()
+      if (row?.restart) {
+        await this.db
+          .updateTable('sub_state')
+          .where('service', '=', current.service)
+          .set('restart', undefined)
+          .execute()
+        console.log(`Restarting jetstream from cursor ${row.cursor}`)
+        this.cursorOverride = row.cursor
+        abort.abort()
+      }
+    } catch (err) {
+      console.error('Error checking for jetstream switch or restart:', err)
+    }
+  }
+
+  private async getActiveSource(): Promise<ActiveSource> {
+    const rows = await this.db.selectFrom('sub_state').selectAll().execute()
+    const service = activeService(rows)
+    const cursor = this.cursorOverride ?? rows.find((row) => row.service === service)?.cursor
+    this.cursorOverride = undefined
+    return { src: source(service), cursor }
+  }
+
+  private async saveCursor(src: JetstreamSource, cursor: number, lagMs: number | undefined) {
+    const contentTimeUs = lagMs === undefined ? undefined : (Date.now() - lagMs) * 1000
+    await this.db
+      .insertInto('sub_state')
+      .values({ service: src.service, cursor, content_time_us: contentTimeUs })
+      .onDuplicateKeyUpdate({
+        cursor,
+        ...(contentTimeUs === undefined ? {} : { content_time_us: contentTimeUs }),
+      })
+      .execute()
   }
 
   private async transactionalHandleOpsWithRetry(ops: OperationsByType): Promise<void> {
@@ -207,7 +147,7 @@ export abstract class FirehoseSubscriptionBase {
         }
         return
       } catch (err) {
-        // stop() is only called on shutdown: bail so the queue loop can exit.
+        // stop() is only called on shutdown: bail so the loop can exit.
         // The batch rolled back and isn't acked, so we resume from the cursor.
         if (this.stopping) throw err
         attempt++
@@ -218,90 +158,42 @@ export abstract class FirehoseSubscriptionBase {
     }
   }
 
-  // Stop consuming: close the websocket and let the queue loop finish its
-  // current batch and exit. Resolves once the loop has stopped (the last cursor
-  // it handled is already persisted), or immediately if it was never started.
+  // Stop consuming: close the connection and let the loop finish its current
+  // batch and exit. Resolves once the loop has stopped (the last cursor it
+  // handled is already persisted), or immediately if it was never started.
   stop(): Promise<void> {
     this.stopping = true
-    try {
-      this.jetstream?.close()
-    } catch (err) {
-      console.error('jetstream close:', err)
-    }
+    this.abort?.abort()
     return this.stopped ?? Promise.resolve()
-  }
-
-  private async getDbCursor() {
-    return await this.db
-      .selectFrom('sub_state')
-      .selectAll()
-      .where('service', '=', JETSTREAM_ENDPOINT)
-      .executeTakeFirst()
-  }
-
-  async updateDbCursorAndCheckForRestart(cursor: number) {
-    let dbCursor = await this.getDbCursor()
-
-    if (dbCursor?.restart == 1) {
-      await this.db
-        .updateTable('sub_state')
-        .where('service', '=', JETSTREAM_ENDPOINT)
-        .set('restart', undefined)
-        .execute()
-
-      this.jetstream.cursor = dbCursor.cursor
-      this.restartJetstream()
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-
-    await this.db
-      .insertInto('sub_state')
-      .values({ service: JETSTREAM_ENDPOINT, cursor: cursor})
-      .onDuplicateKeyUpdate({
-        cursor: cursor
-      })
-      .execute()
-  }
-
-  async getCursor(): Promise<number | undefined> {
-    const res = await this.getDbCursor()
-    if (res) {
-      console.log(`Fetching fresh cursor: ${res.cursor}`)
-      return res.cursor
-    }
-    return undefined
   }
 }
 
-function addOpsByType(jetstreamEvent: JetstreamEvent, opsByType: OperationsByType) {
-  opsByType.cursor = jetstreamEvent.timeUs
+export function addOpsByType(event: StreamEvent, opsByType: OperationsByType) {
+  opsByType.cursor = event.seq
   opsByType.opsProcessed++
 
-  if (jetstreamEvent.identityEvent) {
-    let event = jetstreamEvent.identityEvent
-
+  if (event.kind === 'identity') {
     opsByType.identityEvents.push({
       did: event.identity.did,
       handle: event.identity.handle
     })
-  } else if (jetstreamEvent.commitEvent) {
-    let event = jetstreamEvent.commitEvent
+  } else if (event.kind === 'commit') {
+    const commit = event.commit
+    const uri = `at://${event.did}/${commit.collection}/${commit.rkey}`
+    const collection = commit.collection
 
-    const uri = `at://${event.did}/${event.commit.collection}/${event.commit.rkey}`
-    const collection = event.commit.collection
-
-    if (event.commit.operation === CommitType.Update) {
+    if (commit.operation === 'update') {
       return
     }
 
-    if (event.commit.operation === CommitType.Create) {
-      if (!event.commit.cid) return
+    if (commit.operation === 'create') {
+      if (!commit.cid) return
 
       const entry = {
         uri,
-        cid: event.commit.cid.toString(),
+        cid: commit.cid,
         author: event.did,
-        record: event.commit.record
+        record: commit.record as any
       }
 
       if (collection === ids.AppBskyFeedPost) {
@@ -312,12 +204,10 @@ function addOpsByType(jetstreamEvent: JetstreamEvent, opsByType: OperationsByTyp
         opsByType.likes.creates.push(entry)
       } else if (collection === ids.AppBskyGraphFollow) {
         opsByType.follows.creates.push(entry)
-      } else {
-        return
       }
     }
 
-    if (event.commit.operation === CommitType.Delete) {
+    if (commit.operation === 'delete') {
       if (collection === ids.AppBskyFeedPost) {
         opsByType.posts.deletes.push({ uri })
       } else if (collection === ids.AppBskyFeedRepost) {
@@ -326,8 +216,6 @@ function addOpsByType(jetstreamEvent: JetstreamEvent, opsByType: OperationsByTyp
         opsByType.likes.deletes.push({ uri })
       } else if (collection === ids.AppBskyGraphFollow) {
         opsByType.follows.deletes.push({ uri })
-      } else {
-        return
       }
     }
   }
@@ -337,11 +225,9 @@ function addOpsByType(jetstreamEvent: JetstreamEvent, opsByType: OperationsByTyp
 // stamps events with when it received them, so it looks current even when its
 // upstream is hours behind.
 export function contentLagMs(ops: OperationsByType, now: number = Date.now()): number | undefined {
-  const lags = [ops.posts, ops.reposts, ops.likes, ops.follows]
-    .flatMap((operations) => operations.creates.map((create) => now - Date.parse(create.record.createdAt)))
-    .filter((lag) => !isNaN(lag))
-    .sort((a, b) => a - b)
-  return lags.length > 0 ? lags[Math.floor(lags.length / 2)] : undefined
+  const createdAts = [ops.posts, ops.reposts, ops.likes, ops.follows]
+    .flatMap((operations) => operations.creates.map((create) => create.record.createdAt))
+  return medianLagMs(createdAts, now)
 }
 
 function formatLag(lagMs: number | undefined): string {
@@ -351,13 +237,7 @@ function formatLag(lagMs: number | undefined): string {
   return `${(lagMs / 3_600_000).toFixed(1)}h`
 }
 
-type JetstreamEvent = {
-  timeUs: number
-  commitEvent: CommitEvent<any> | undefined
-  identityEvent: IdentityEvent | undefined
-}
-
-function opsByTypeClean() {
+export function opsByTypeClean(): OperationsByType {
   return {
     posts: { creates: [], deletes: [] },
     reposts: { creates: [], deletes: [] },
@@ -399,4 +279,3 @@ type IdentityOp = {
   did: string
   handle: string | undefined
 }
-

@@ -707,3 +707,23 @@ button {
 .tab-panel[hidden] {
     display: none;
 }
+
+/* Jetstream instances (admin) */
+.jetstream-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0 12px;
+    font-size: 14px;
+}
+
+.jetstream-table th,
+.jetstream-table td {
+    text-align: left;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.jetstream-table th {
+    color: var(--text-secondary);
+    font-weight: 500;
+}
