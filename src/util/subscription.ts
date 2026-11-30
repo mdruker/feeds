@@ -14,6 +14,9 @@ const semaphore = new Semaphore(128)
 
 const JETSTREAM_ENDPOINT = 'wss://jetstream2.us-east.bsky.network/subscribe'
 
+// The collections addOpsByType handles. Identity events arrive regardless.
+const WANTED_COLLECTIONS = [ids.AppBskyFeedPost, ids.AppBskyFeedRepost, ids.AppBskyFeedLike, ids.AppBskyGraphFollow]
+
 const BATCH_SIZE = 10000
 const MAX_WAIT_MS = 10000
 
@@ -43,6 +46,7 @@ export abstract class FirehoseSubscriptionBase {
       ws: WebSocket,
       cursor: lastSuccessfulCursor,
       endpoint: JETSTREAM_ENDPOINT,
+      wantedCollections: WANTED_COLLECTIONS,
     })
 
     this.jetstream.on('open', async () => {
@@ -122,10 +126,12 @@ export abstract class FirehoseSubscriptionBase {
           // handleOpsWithRetry only rejects on shutdown — errors are retried
           // internally, so a batch is never dropped. Cursor advances on success.
           let handledHere = false
+          let lagMs: number | undefined
           await semaphore.acquire().then(async ([value, release]) => {
             await this.transactionalHandleOpsWithRetry(opsByType)
               .then(() => {
                 lastSuccessfulCursor = opsByType.cursor
+                lagMs = contentLagMs(opsByType)
                 opsByType = opsByTypeClean()
 
                 handledHere = true
@@ -138,7 +144,7 @@ export abstract class FirehoseSubscriptionBase {
           if (handledHere) {
             let t2 = performance.now()
             await this.updateDbCursorAndCheckForRestart(lastSuccessfulCursor!!)
-            console.log(`Processed batch in ${Math.round(t1 - t0)} ms (fetching) and ${Math.round(t2 - t1)} ms (handling), updated cursor to ${lastSuccessfulCursor}`)
+            console.log(`Processed batch in ${Math.round(t1 - t0)} ms (fetching) and ${Math.round(t2 - t1)} ms (handling), updated cursor to ${lastSuccessfulCursor}, content lag ${formatLag(lagMs)}`)
 
             // partysocket reconnects on its own after a drop, and its
             // readyState reads CLOSED for the 1-10s it spends backing off
@@ -325,6 +331,24 @@ function addOpsByType(jetstreamEvent: JetstreamEvent, opsByType: OperationsByTyp
       }
     }
   }
+}
+
+// Median age of the batch's new records. The cursor can't show this: Jetstream
+// stamps events with when it received them, so it looks current even when its
+// upstream is hours behind.
+export function contentLagMs(ops: OperationsByType, now: number = Date.now()): number | undefined {
+  const lags = [ops.posts, ops.reposts, ops.likes, ops.follows]
+    .flatMap((operations) => operations.creates.map((create) => now - Date.parse(create.record.createdAt)))
+    .filter((lag) => !isNaN(lag))
+    .sort((a, b) => a - b)
+  return lags.length > 0 ? lags[Math.floor(lags.length / 2)] : undefined
+}
+
+function formatLag(lagMs: number | undefined): string {
+  if (lagMs === undefined) return 'unknown'
+  if (lagMs < 120_000) return `${Math.round(lagMs / 1000)}s`
+  if (lagMs < 7_200_000) return `${Math.round(lagMs / 60_000)}m`
+  return `${(lagMs / 3_600_000).toFixed(1)}h`
 }
 
 type JetstreamEvent = {
