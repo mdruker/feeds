@@ -257,6 +257,14 @@ function formatLag(ms) {
   return `${(ms / 3600000).toFixed(1)}h`
 }
 
+// The worker commits a batch about every 10s, so a healthy lag stays well under a minute.
+function lagLevel(ms) {
+  if (ms === null || ms === undefined) return 'unknown'
+  if (ms < 120000) return 'ok'
+  if (ms < 900000) return 'warn'
+  return 'bad'
+}
+
 let jetstreamMeasurements = {}
 
 async function loadJetstream() {
@@ -267,8 +275,10 @@ async function loadJetstream() {
   }
   const { active, contentLagMs, sources } = await response.json()
   const activeSource = sources.find((src) => src.service === active)
+  document.getElementById('worker-lag-value').textContent = formatLag(contentLagMs)
+  document.getElementById('worker-lag').dataset.level = lagLevel(contentLagMs)
   document.getElementById('jetstream-status').textContent =
-    `Reading from ${activeSource ? activeSource.label : active}, content lag ${formatLag(contentLagMs)}`
+    `worker lag, reading from ${activeSource ? activeSource.label : active}`
 
   const body = document.getElementById('jetstream-sources')
   body.replaceChildren(...sources.map((src) => {
@@ -332,3 +342,4 @@ document.getElementById('jetstream-measure').addEventListener('click', async (e)
 })
 
 loadJetstream()
+setInterval(loadJetstream, 30000)

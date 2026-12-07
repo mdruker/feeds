@@ -26,15 +26,18 @@
     <!-- Jetstream -->
     <div class="card">
         <h2>Jetstream</h2>
-        <p id="jetstream-status" class="help-text">Loading…</p>
+        <div id="worker-lag" class="worker-lag">
+            <span id="worker-lag-value" class="worker-lag-value">—</span>
+            <span id="jetstream-status">Loading…</span>
+        </div>
         <table class="jetstream-table">
             <thead>
-                <tr><th>Instance</th><th>Content lag</th><th></th></tr>
+                <tr><th>Instance</th><th>Instance lag</th><th></th></tr>
             </thead>
             <tbody id="jetstream-sources"></tbody>
         </table>
         <button id="jetstream-measure" class="compact-button">Measure lag</button>
-        <p class="help-text">Measuring tails each instance for a few seconds. Switching re-measures the target and resumes from the content the worker last processed.</p>
+        <p class="help-text">Instance lag is how far behind each instance's live stream is, measured by tailing it for a few seconds; it says nothing about where the worker is. Switching re-measures the target and resumes from the content the worker last processed.</p>
     </div>
 
     <!-- Posts & Feeds -->

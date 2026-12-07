@@ -709,6 +709,41 @@ button {
 }
 
 /* Jetstream instances (admin) */
+.worker-lag {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+}
+
+.worker-lag-value {
+    font-size: 28px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.worker-lag[data-level="ok"] {
+    background: #e8f5e8;
+    border-color: #4CAF50;
+}
+
+.worker-lag[data-level="warn"] {
+    background: #fff8e1;
+    border-color: #ffb300;
+}
+
+.worker-lag[data-level="bad"] {
+    background: #ffebee;
+    border-color: #f44336;
+}
+
+.worker-lag[data-level="bad"] .worker-lag-value {
+    color: #c62828;
+}
+
 .jetstream-table {
     width: 100%;
     border-collapse: collapse;
