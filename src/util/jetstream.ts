@@ -62,6 +62,10 @@ export function liveEvents(src: JetstreamSource, { collections, cursor, signal }
       // Room to keep reading while a batch is being handled: v2 drops a
       // connection that stops reading. Counted at about twice the wire size.
       highWaterMark: 64 * 1024 * 1024,
+      // Filtering is server-side, so the stream goes quiet while the server
+      // scans a burst of other collections (once ~4M records, ~3 min).
+      // Pings still detect a dead connection.
+      idleTimeoutMs: 10 * 60_000,
       onReconnect: (err, { attempt }) => console.warn(`Jetstream ${src.label} reconnecting (attempt ${attempt}):`, err),
     }),
   }
