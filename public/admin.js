@@ -273,12 +273,15 @@ async function loadJetstream() {
     document.getElementById('jetstream-status').textContent = 'Could not load jetstream status'
     return
   }
-  const { active, contentLagMs, sources } = await response.json()
+  const { active, contentLagMs, lastError, sources } = await response.json()
   const activeSource = sources.find((src) => src.service === active)
   document.getElementById('worker-lag-value').textContent = formatLag(contentLagMs)
   document.getElementById('worker-lag').dataset.level = lagLevel(contentLagMs)
   document.getElementById('jetstream-status').textContent =
     `worker lag, reading from ${activeSource ? activeSource.label : active}`
+  const workerError = document.getElementById('worker-error')
+  workerError.hidden = !lastError
+  workerError.textContent = lastError ? `Stuck on a batch: ${lastError}` : ''
 
   const body = document.getElementById('jetstream-sources')
   body.replaceChildren(...sources.map((src) => {
@@ -343,3 +346,129 @@ document.getElementById('jetstream-measure').addEventListener('click', async (e)
 
 loadJetstream()
 setInterval(loadJetstream, 30000)
+
+// Problem records
+function element(tag, { className, text, title } = {}, ...children) {
+  const el = document.createElement(tag)
+  if (className) el.className = className
+  if (text !== undefined) el.textContent = text
+  if (title) el.title = title
+  el.append(...children)
+  return el
+}
+
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
+
+function actionButton(text, action) {
+  const button = element('button', { className: 'compact-button', text })
+  button.type = 'button'
+  button.addEventListener('click', async () => {
+    button.disabled = true
+    try {
+      await action()
+    } catch (error) {
+      showToast(error.message, true)
+    } finally {
+      button.disabled = false
+    }
+  })
+  return button
+}
+
+async function api(path, body) {
+  const response = await fetch(path, body && {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Request failed')
+  return data
+}
+
+function renderExample({ uri, cid, schema_error, outline, failed_at }) {
+  const content = element('pre', { className: 'problem-outline', text: outline })
+  const view = actionButton('View record', async () => {
+    const { record } = await api(`/api/problems/record?uri=${encodeURIComponent(uri)}`)
+    if (!record) {
+      content.textContent = `No longer available from its author's server.\n\n${outline}`
+    } else {
+      const edited = cid && record.cid !== cid ? 'Edited since it was skipped.\n\n' : ''
+      content.textContent = edited + JSON.stringify(record.value, null, 2)
+    }
+  })
+  return element('div', { className: 'problem-example' },
+    element('div', { className: 'problem-uri', text: uri }),
+    element('div', { className: 'help-text', text: `${new Date(failed_at).toLocaleString()} · ${schema_error ? `Invalid: ${schema_error}` : "Valid by Bluesky's schema"}` }),
+    content,
+    view)
+}
+
+function renderProblem({ error, ignored, records, accounts, recentAccounts, firstSeen, lastSeen, examples }, alertAccounts) {
+  const alerting = !ignored && recentAccounts >= alertAccounts
+  const summary = element('summary', {},
+    element('span', { className: 'problem-error', text: error }),
+    element('span', {
+      className: 'help-text',
+      text: records === 0 ? 'Nothing saved' : `${plural(accounts, 'account')} (${recentAccounts} in the last day), ${plural(records, 'record')}`,
+    }))
+  if (alerting || ignored) summary.append(element('span', { className: 'problem-tag', text: alerting ? 'alerting' : 'ignored' }))
+
+  const actions = element('div', { className: 'problem-actions' },
+    actionButton(ignored ? 'Stop ignoring' : 'Ignore', async () => {
+      await api('/api/problems/ignore', { error, ignored: !ignored })
+      await loadProblems()
+    }))
+  if (records > 0) {
+    actions.append(actionButton('Retry', async () => {
+      await api('/api/problems/retry', { error })
+      showToast('Retrying in the background; records that work now will leave the list')
+    }))
+  }
+
+  const details = element('details', { className: `problem${alerting ? ' alerting' : ''}` }, summary, actions)
+  details.dataset.error = error
+  if (records > 0) {
+    details.append(element('p', {
+      className: 'help-text',
+      text: `First seen ${new Date(firstSeen).toLocaleString()}, last seen ${new Date(lastSeen).toLocaleString()}. Latest ${plural(examples.length, 'record')}:`,
+    }))
+  }
+  details.append(...examples.map(renderExample))
+  return details
+}
+
+async function loadProblems() {
+  const container = document.getElementById('problems')
+  try {
+    const { settings, problems } = await api('/api/problems')
+    const open = new Set([...container.querySelectorAll('details[open]')].map((details) => details.dataset.error))
+    container.replaceChildren(...problems.map((problem) => {
+      const details = renderProblem(problem, settings.alert_accounts)
+      details.open = open.has(problem.error)
+      return details
+    }))
+    if (problems.length === 0) container.textContent = 'None in the last 30 days.'
+
+    const form = document.getElementById('problem-settings')
+    for (const [name, value] of Object.entries(settings)) form.elements[name].value = value
+  } catch (error) {
+    container.textContent = `Could not load problem records: ${error.message}`
+  }
+}
+
+document.getElementById('problem-settings').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fields = [...new FormData(e.target)].map(([name, value]) => [name, Number(value)])
+  try {
+    await api('/api/problems/settings', Object.fromEntries(fields))
+    showToast('Settings saved')
+    await loadProblems()
+  } catch (error) {
+    showToast(error.message, true)
+  }
+})
+
+loadProblems()

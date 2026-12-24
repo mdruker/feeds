@@ -11,6 +11,8 @@ import { allShortnames } from '../algos'
 import * as followingMinus from '../algos/following-minus'
 import { sql } from 'kysely'
 import { PUBLIC_SOURCES, activeService, measureLag, switchCursorUs, workerLagMs } from '../util/jetstream'
+import { fetchRecord } from '../util/fetch-record'
+import { getIngestSettings, listProblems } from '../util/problem-records'
 
 type Session = { did: string }
 
@@ -394,6 +396,7 @@ export const webRouter = (ctx: AppContext) => {
     return res.json({
       active: activeService(rows),
       contentLagMs: workerLagMs(rows) ?? null,
+      lastError: rows.find((row) => row.service === activeService(rows))?.last_error ?? null,
       sources: PUBLIC_SOURCES,
     })
   }))
@@ -441,6 +444,69 @@ export const webRouter = (ctx: AppContext) => {
 
     console.log(`Admin switched jetstream to ${target.label} at cursor ${cursor} (measured lag ${Math.round(measurement.lagMs / 1000)}s)`)
     return res.json({ success: true, cursor, lagMs: measurement.lagMs })
+  }))
+
+  router.get('/api/problems', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    return res.json({ settings: await getIngestSettings(ctx.db), problems: await listProblems(ctx.db) })
+  }))
+
+  router.post('/api/problems/settings', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    const { lag_alert_minutes, alert_accounts, stop_accounts } = req.body ?? {}
+    const settings = { lag_alert_minutes, alert_accounts, stop_accounts }
+    if (!Object.values(settings).every((value) => Number.isInteger(value) && value >= 1 && value <= 10000)) {
+      return res.status(400).json({ error: 'Settings must be whole numbers from 1 to 10000' })
+    }
+    await ctx.db
+      .insertInto('ingest_settings')
+      .values({ id: 1, ...settings })
+      .onDuplicateKeyUpdate(settings)
+      .execute()
+    return res.json({ success: true })
+  }))
+
+  router.post('/api/problems/ignore', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    const { error, ignored } = req.body ?? {}
+    if (typeof error !== 'string' || typeof ignored !== 'boolean') {
+      return res.status(400).json({ error: 'Need an error and whether to ignore it' })
+    }
+    if (ignored) {
+      await ctx.db.insertInto('ignored_error').values({ error, created_at: new Date() }).ignore().execute()
+    } else {
+      await ctx.db.deleteFrom('ignored_error').where('error', '=', error).execute()
+    }
+    return res.json({ success: true })
+  }))
+
+  router.post('/api/problems/retry', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    const error = req.body?.error
+    if (typeof error !== 'string') return res.status(400).json({ error: 'Need an error to retry' })
+    await ctx.jobManager.createJob('retry-problems', { error })
+    return res.json({ success: true })
+  }))
+
+  // Fetched from the author's server each time: we don't keep the content.
+  router.get('/api/problems/record', handler(async (req, res) => {
+    if (!(await requireAdmin(req, res))) return
+
+    const problem = await ctx.db
+      .selectFrom('problem_record')
+      .select('uri')
+      .where('uri', '=', String(req.query.uri))
+      .executeTakeFirst()
+    if (!problem) return res.status(404).json({ error: 'Not a skipped record' })
+    try {
+      return res.json({ record: (await fetchRecord(ctx.didResolver, problem.uri)) ?? null })
+    } catch (err) {
+      return res.status(502).json({ error: `Could not fetch the record: ${err instanceof Error ? err.message : err}` })
+    }
   }))
 
   // OAuth metadata

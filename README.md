@@ -39,6 +39,19 @@ gap *zero*, we make it *not matter*: the cursor lives in `sub_state` and resumes
 re-acquire — so a few-second worker restart is invisible to users, who keep being served
 from the DB.
 
+### When the worker hits a record it can't handle
+
+A failing batch is retried. If specific records are to blame, the worker skips them and
+commits the rest, unless records from many accounts fail at once: then it stops, since the
+fault is probably ours. Skipped records are listed in the admin panel (address, error, and
+structure, never content), where they can be ignored or retried after a fix. The limits
+are set there too.
+
+Two public URLs answer 503 when someone should look, for an uptime monitor:
+
+- `/status/ingest`: the worker is too far behind, whatever the cause.
+- `/status/skipped`: enough accounts hit the same error within a day.
+
 ### Deploy choreography (blue-green web + worker restart)
 
 1. CI builds + pushes the image.

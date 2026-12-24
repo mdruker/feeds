@@ -30,6 +30,7 @@
             <span id="worker-lag-value" class="worker-lag-value">—</span>
             <span id="jetstream-status">Loading…</span>
         </div>
+        <p id="worker-error" class="worker-error" hidden></p>
         <table class="jetstream-table">
             <thead>
                 <tr><th>Instance</th><th>Instance lag</th><th></th></tr>
@@ -38,6 +39,22 @@
         </table>
         <button id="jetstream-measure" class="compact-button">Measure lag</button>
         <p class="help-text">Instance lag is how far behind each instance's live stream is, measured by tailing it for a few seconds; it says nothing about where the worker is. Switching re-measures the target and resumes from the content the worker last processed.</p>
+    </div>
+
+    <!-- Problem records -->
+    <div class="card">
+        <h2>Problem records</h2>
+        <p class="help-text">Records the worker skipped because it couldn't handle them, by error. Only their addresses and structure are kept, for 30 days.</p>
+        <div id="problems">Loading…</div>
+        <form id="problem-settings" class="problem-settings">
+            <label>Alert when the worker is this many minutes behind
+                <input type="number" name="lag_alert_minutes" min="1" max="10000" required></label>
+            <label>Alert when this many accounts hit the same error in a day
+                <input type="number" name="alert_accounts" min="1" max="10000" required></label>
+            <label>Stop, rather than skip, when more than this many accounts fail in one batch
+                <input type="number" name="stop_accounts" min="1" max="10000" required></label>
+            <button type="submit" class="compact-button">Save settings</button>
+        </form>
     </div>
 
     <!-- Posts & Feeds -->

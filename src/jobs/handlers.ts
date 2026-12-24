@@ -1,11 +1,15 @@
 import { Database } from '../db/database'
 import { DidResolver } from '@atproto/identity'
 import { populateActor } from '../util/actors'
+import { retryProblems } from '../util/retry-problems'
 import { JobManager } from './manager'
 
 export interface JobTypes {
   'populate-actor': {
     did: string
+  }
+  'retry-problems': {
+    error: string
   }
 }
 
@@ -50,5 +54,12 @@ jobHandlers.register({
   type: 'populate-actor',
   handler: async (payload, ctx) => {
     await populateActor(ctx.db, ctx.didResolver, ctx.jobManager, payload.did)
+  }
+})
+
+jobHandlers.register({
+  type: 'retry-problems',
+  handler: async (payload, ctx) => {
+    await retryProblems(ctx.db, ctx.didResolver, payload.error)
   }
 })

@@ -8,10 +8,10 @@ import { fakeDb } from './fake-db'
 
 const now = Date.parse('2026-12-24T12:00:00Z')
 const row = (service: string, minutesBehind: number | null, active: boolean | null): SubState => ({
-  service, active, cursor: 1, restart: undefined,
+  service, active, cursor: 1, restart: undefined, last_error: null,
   content_time_us: minutesBehind === null ? null : (now - minutesBehind * 60_000) * 1000,
 })
-const check = (rows: SubState[]) => ingestStatus(fakeDb(() => rows).db, now)
+const check = (rows: SubState[]) => ingestStatus(fakeDb((query) => query.sql.includes('`sub_state`') ? rows : []).db, now)
 
 test('ingest is fine until the instance in use is over 30 minutes behind', async () => {
   // The other instance's row stopped moving when we switched away from it.

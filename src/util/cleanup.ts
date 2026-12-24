@@ -2,6 +2,7 @@ import { Database } from '../db/database'
 import { debugLog } from '../lib/env'
 
 const USAGE_RETENTION_DAYS = 90
+const PROBLEM_RETENTION_DAYS = 30
 
 export class CleanupService {
   private db: Database
@@ -42,6 +43,15 @@ export class CleanupService {
     await this.db
       .deleteFrom('feed_usage')
       .where('day', '<', usageCutOffDate.toISOString().slice(0, 10))
+      .limit(10000)
+      .execute()
+
+    const problemCutOffDate = new Date()
+    problemCutOffDate.setDate(problemCutOffDate.getDate() - PROBLEM_RETENTION_DAYS)
+
+    await this.db
+      .deleteFrom('problem_record')
+      .where('failed_at', '<', problemCutOffDate)
       .limit(10000)
       .execute()
 

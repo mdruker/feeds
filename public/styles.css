@@ -762,3 +762,80 @@ button {
     color: var(--text-secondary);
     font-weight: 500;
 }
+
+/* Problem records (admin) */
+.worker-error {
+    margin: 8px 0;
+    font-size: 13px;
+    color: #c62828;
+    overflow-wrap: anywhere;
+}
+
+.problem {
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin: 8px 0;
+}
+
+.problem.alerting {
+    border-color: #f44336;
+    background: #ffebee;
+}
+
+.problem summary {
+    cursor: pointer;
+}
+
+.problem-error,
+.problem-uri {
+    font-size: 13px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.problem summary .help-text {
+    display: block;
+}
+
+.problem-tag {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.problem-actions {
+    display: flex;
+    gap: 8px;
+    margin: 8px 0;
+}
+
+.problem-example {
+    border-top: 1px solid var(--border-color);
+    padding: 8px 0;
+}
+
+.problem-outline {
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 300px;
+    overflow-y: auto;
+    margin: 6px 0;
+}
+
+.problem-settings {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 16px;
+    font-size: 13px;
+}
+
+.problem-settings input {
+    width: 70px;
+    margin-left: 6px;
+    padding: 4px 6px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}

@@ -17,6 +17,9 @@ export type DatabaseSchema = {
   seen_post: SeenPost
   feed_subject_settings: FeedSubjectSettings
   feed_usage: FeedUsage
+  problem_record: ProblemRecord
+  ignored_error: IgnoredError
+  ingest_settings: IngestSettings & { id: number }
 }
 
 export type SubState = {
@@ -25,6 +28,7 @@ export type SubState = {
   restart: number | undefined
   active: boolean | null
   content_time_us: number | null
+  last_error: string | null // set while the worker is stuck on a batch
 }
 
 export type Actor = {
@@ -149,4 +153,25 @@ export type FeedUsage = {
   opens: number
   engaged: number
   shaped: number
+}
+
+export type ProblemRecord = {
+  uri: string
+  cid: string | null
+  author_did: string
+  error: string
+  schema_error: string | null
+  outline: string
+  failed_at: Date
+}
+
+export type IgnoredError = {
+  error: string
+  created_at: Date
+}
+
+export type IngestSettings = {
+  lag_alert_minutes: number
+  alert_accounts: number
+  stop_accounts: number
 }

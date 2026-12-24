@@ -8,7 +8,7 @@ import sendInteractions from './methods/send-interactions'
 import describeGenerator from './methods/describe-generator'
 import { createDb, Database, migrateToLatest, pingDb, getPendingMigrations } from './db/database'
 import { checkReadiness } from './health'
-import { Status, ingestStatus } from './status'
+import { Status, ingestStatus, skippedStatus } from './status'
 import { FirehoseSubscription } from './subscription'
 import { AppContext, Config } from './config'
 import wellKnown from './well-known'
@@ -127,6 +127,7 @@ export class FeedGenerator {
       }
     }
     app.get('/status/ingest', statusRoute(ingestStatus))
+    app.get('/status/skipped', statusRoute(skippedStatus))
 
     feedGeneration(server, ctx)
     sendInteractions(server, ctx)

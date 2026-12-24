@@ -314,3 +314,50 @@ migrations['008'] = {
       .execute()
   },
 }
+
+migrations['009'] = {
+  async up(db: Kysely<unknown>) {
+    // Pointers to records the worker skipped because it couldn't handle them.
+    await db.schema
+      .createTable('problem_record')
+      .addColumn('uri', 'varchar(512)', (col) => col.primaryKey())
+      .addColumn('cid', 'varchar(255)')
+      .addColumn('author_did', 'varchar(255)', (col) => col.notNull())
+      .addColumn('error', 'varchar(255)', (col) => col.notNull())
+      .addColumn('schema_error', 'varchar(255)')
+      .addColumn('outline', 'text', (col) => col.notNull())
+      .addColumn('failed_at', 'datetime', (col) => col.notNull())
+      .execute()
+    await db.schema
+      .createIndex('idx_problem_record_error_failed_at')
+      .on('problem_record')
+      .columns(['error', 'failed_at'])
+      .execute()
+    await db.schema
+      .createIndex('idx_problem_record_failed_at')
+      .on('problem_record')
+      .column('failed_at')
+      .execute()
+
+    // Errors an admin has said never to alert on.
+    await db.schema
+      .createTable('ignored_error')
+      .addColumn('error', 'varchar(255)', (col) => col.primaryKey())
+      .addColumn('created_at', 'datetime', (col) => col.notNull())
+      .execute()
+
+    // At most one row, id 1. The defaults live in code.
+    await db.schema
+      .createTable('ingest_settings')
+      .addColumn('id', 'integer', (col) => col.primaryKey())
+      .addColumn('lag_alert_minutes', 'integer', (col) => col.notNull())
+      .addColumn('alert_accounts', 'integer', (col) => col.notNull())
+      .addColumn('stop_accounts', 'integer', (col) => col.notNull())
+      .execute()
+
+    await db.schema
+      .alterTable('sub_state')
+      .addColumn('last_error', 'varchar(1023)')
+      .execute()
+  },
+}

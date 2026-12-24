@@ -17,10 +17,10 @@ const ARCHIVED_POST_CUTOFF_HOURS = 24*7
 export class FirehoseSubscription extends FirehoseSubscriptionBase {
   async handleOps(ops: OperationsByType, db: Database) {
     const batchProcessDate = new Date()
-    await Promise.all([
-      this.handleMain(ops, batchProcessDate, db),
-      this.handleReposts(ops, batchProcessDate, db)
-    ])
+    // One at a time: they share a transaction, and if one failed the other could
+    // still be running queries after the rollback.
+    await this.handleMain(ops, batchProcessDate, db)
+    await this.handleReposts(ops, batchProcessDate, db)
   }
 
   async handleMain(ops: OperationsByType, batchProcessDate: Date, db: Database) {

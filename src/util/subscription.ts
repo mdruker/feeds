@@ -13,6 +13,16 @@ import {
   medianLagMs,
   source,
 } from './jetstream'
+import {
+  describeError,
+  findProblems,
+  getIgnoredErrors,
+  getIngestSettings,
+  isRecordError,
+  problemRecord,
+  saveProblems,
+} from './problem-records'
+import type { ProblemRecord } from '../db/schema'
 
 const BATCH_SIZE = 10000
 const MAX_WAIT_MS = 10000
@@ -22,6 +32,13 @@ const CONTROL_POLL_MS = 10000
 
 // The collections addOpsByType handles. Identity events arrive regardless.
 const WANTED_COLLECTIONS = [ids.AppBskyFeedPost, ids.AppBskyFeedRepost, ids.AppBskyFeedLike, ids.AppBskyGraphFollow]
+
+// Which failed attempts at a batch look for records to skip. Later ones are for
+// when the settings change, or when something else was in the way.
+const ISOLATE_AT_ATTEMPT = 3
+const ISOLATE_EVERY = 10
+
+class TooManyAccountsError extends Error {}
 
 type ActiveSource = { src: JetstreamSource, cursor?: number }
 
@@ -65,18 +82,15 @@ export abstract class FirehoseSubscriptionBase {
       const events = liveEvents(src, { collections: WANTED_COLLECTIONS, cursor, signal: abort.signal })
       for await (const batch of batchEvents(events, { maxSize: BATCH_SIZE, maxWaitMs: MAX_WAIT_MS })) {
         const t0 = performance.now()
-        const ops = opsByTypeClean()
-        for (const event of batch) {
-          addOpsByType(event, ops)
-        }
 
         // Only rejects on shutdown: errors are retried internally, so a batch is
         // never dropped. The cursor advances only after it commits.
-        await this.transactionalHandleOpsWithRetry(ops)
+        const ops = await this.handleBatchWithRetry(batch, src)
 
+        const cursor = batch[batch.length - 1].seq
         const lagMs = contentLagMs(ops)
-        await this.saveCursor(src, ops.cursor!, lagMs)
-        console.log(`Processed batch of ${batch.length} events in ${Math.round(performance.now() - t0)} ms, updated cursor to ${ops.cursor}, content lag ${formatLag(lagMs)}`)
+        await this.saveCursor(src, cursor, lagMs)
+        console.log(`Processed batch of ${batch.length} events in ${Math.round(performance.now() - t0)} ms, updated cursor to ${cursor}, content lag ${formatLag(lagMs)}`)
       }
     } catch (err) {
       if (!abort.signal.aborted) throw err
@@ -130,22 +144,25 @@ export abstract class FirehoseSubscriptionBase {
       .values({ service: src.service, cursor, content_time_us: contentTimeUs })
       .onDuplicateKeyUpdate({
         cursor,
+        last_error: null,
         ...(contentTimeUs === undefined ? {} : { content_time_us: contentTimeUs }),
       })
       .execute()
   }
 
-  private async transactionalHandleOpsWithRetry(ops: OperationsByType): Promise<void> {
+  // Returns the operations it committed.
+  protected async handleBatchWithRetry(batch: StreamEvent[], src: JetstreamSource): Promise<OperationsByType> {
     const BASE_DELAY_MS = 250
     const MAX_DELAY_MS = 30000
     let attempt = 0
     while (true) {
       try {
+        const ops = toOps(batch)
         await this.db.transaction().execute((trx) => this.handleOps(ops, trx))
         if (attempt > 0) {
           console.log(`Batch succeeded after ${attempt} ${attempt === 1 ? 'retry' : 'retries'}`)
         }
-        return
+        return ops
       } catch (err) {
         // stop() is only called on shutdown: bail so the loop can exit.
         // The batch rolled back and isn't acked, so we resume from the cursor.
@@ -153,8 +170,82 @@ export abstract class FirehoseSubscriptionBase {
         attempt++
         const delay = Math.min(BASE_DELAY_MS * 2 ** (attempt - 1), MAX_DELAY_MS)
         console.error(`Error handling batch (attempt ${attempt}) — retrying in ${delay}ms:`, err)
+
+        if (attempt === ISOLATE_AT_ATTEMPT || attempt % ISOLATE_EVERY === 0) {
+          try {
+            return await this.handleBatchWithoutProblems(batch)
+          } catch (isolateErr) {
+            if (this.stopping) throw isolateErr
+            console.error('Not skipping any records:', isolateErr)
+            await this.saveLastError(src, isolateErr instanceof TooManyAccountsError
+              ? `${isolateErr.message} ${describeError(err)}`
+              : describeError(err))
+          }
+        }
         await new Promise((resolve) => setTimeout(resolve, delay))
       }
+    }
+  }
+
+  // Commits a failing batch minus the records that make it fail, and notes those
+  // down in the same transaction. Rejects if skipping records isn't the answer.
+  private async handleBatchWithoutProblems(batch: StreamEvent[]): Promise<OperationsByType> {
+    const { stop_accounts: stopAccounts } = await getIngestSettings(this.db)
+    const ignoredErrors = await getIgnoredErrors(this.db)
+
+    // If even an empty batch fails, no record is to blame.
+    const err = await this.tryEvents([])
+    if (err !== undefined) throw err
+
+    const problems = new Map<StreamEvent, ProblemRecord>()
+    const accounts = new Set<string>()
+    await findProblems(batch, (events) => this.tryEvents(events), (event, err) => {
+      const problem = problemRecord(event, err)
+      problems.set(event, problem)
+      if (!ignoredErrors.has(problem.error)) accounts.add(event.did)
+      if (accounts.size > stopAccounts) {
+        throw new TooManyAccountsError(`Records from more than ${stopAccounts} accounts fail in one batch.`)
+      }
+    })
+
+    const ops = toOps(batch.filter((event) => !problems.has(event)))
+    await this.db.transaction().execute(async (trx) => {
+      await this.handleOps(ops, trx)
+      await saveProblems(trx, [...problems.values()])
+    })
+    for (const { uri, error } of problems.values()) {
+      console.error(`Skipped ${uri}: ${error}`)
+    }
+    return ops
+  }
+
+  // Handles events and rolls back. Resolves to the error if the events may be to
+  // blame for it, and rejects if they aren't.
+  private async tryEvents(events: StreamEvent[]): Promise<unknown> {
+    if (this.stopping) throw new Error('Stopping')
+    const rollback = new Error('Rolling back')
+    try {
+      await this.db.transaction().execute(async (trx) => {
+        await this.handleOps(toOps(events), trx)
+        throw rollback
+      })
+    } catch (err) {
+      if (err === rollback) return undefined
+      if (!isRecordError(err)) throw err
+      return err
+    }
+  }
+
+  // Shown in the admin panel; cleared when a batch commits.
+  private async saveLastError(src: JetstreamSource, message: string) {
+    try {
+      await this.db
+        .updateTable('sub_state')
+        .set({ last_error: message.slice(0, 1023) })
+        .where('service', '=', src.service)
+        .execute()
+    } catch (err) {
+      console.error('Could not save the error for the admin panel:', err)
     }
   }
 
@@ -166,6 +257,12 @@ export abstract class FirehoseSubscriptionBase {
     this.abort?.abort()
     return this.stopped ?? Promise.resolve()
   }
+}
+
+export function toOps(events: StreamEvent[]): OperationsByType {
+  const ops = opsByTypeClean()
+  for (const event of events) addOpsByType(event, ops)
+  return ops
 }
 
 export function addOpsByType(event: StreamEvent, opsByType: OperationsByType) {
@@ -226,7 +323,7 @@ export function addOpsByType(event: StreamEvent, opsByType: OperationsByType) {
 // upstream is hours behind.
 export function contentLagMs(ops: OperationsByType, now: number = Date.now()): number | undefined {
   const createdAts = [ops.posts, ops.reposts, ops.likes, ops.follows]
-    .flatMap((operations) => operations.creates.map((create) => create.record.createdAt))
+    .flatMap((operations) => operations.creates.map((create) => create.record?.createdAt))
   return medianLagMs(createdAts, now)
 }
 
