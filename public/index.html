@@ -1,135 +1,139 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="utf-8">
     <title>feeds.mdruker.app</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<div class="container">
-    <!-- Login View -->
-    <div id="login-view" style="display: none">
-        <div class="card">
-            <h1>Highline Feeds - settings</h1>
-            <p>You need to identify your account through Bluesky or your PDS to access your settings.</p>
-            <form id="login-form">
-                <input
-                  id="login-handle"
-                  type="text"
-                  name="handle"
-                  placeholder="Enter your handle (eg alice.bsky.social)"
-                  required
-                />
-                <button type="submit" class="primary-button">Authenticate</button>
-                <p id="login-error" class="error"></p>
+<!-- Login View -->
+<main id="login-view" class="login" hidden>
+    <div class="login-panel">
+        <svg class="login-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 18V6M4.5 9.5 8 6l3.5 3.5M16 6v12M12.5 14.5 16 18l3.5-3.5"/>
+        </svg>
+        <h1>Highline Feeds</h1>
+        <p>Sign in to change what your feeds show you.</p>
+        <form id="login-form">
+            <label for="login-handle">Your handle</label>
+            <input
+              id="login-handle"
+              class="field"
+              type="text"
+              name="handle"
+              placeholder="alice.bsky.social"
+              autocomplete="username"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              required
+            />
+            <button type="submit" class="primary-button">Continue</button>
+            <p id="login-error" class="login-error" role="alert"></p>
+            <p class="login-note">You'll approve this with your own account provider. We never see your password.</p>
+        </form>
+    </div>
+</main>
+
+<!-- Settings View -->
+<div id="settings-view" hidden>
+    <header class="site-header">
+        <div class="site-header-inner">
+            <div class="site-header-title">
+                <h1>Highline Feeds</h1>
+                <p>Logged in as <span id="user-handle"></span></p>
+            </div>
+            <form id="logout-form">
+                <button type="submit" class="text-button">Log out</button>
             </form>
         </div>
-    </div>
+    </header>
 
-    <!-- Settings View -->
-    <div id="settings-view" style="display: none">
-        <!-- Header -->
-        <div class="card">
-            <div class="header-content">
-                <div>
-                    <h1>Highline Feeds - settings</h1>
-                    <p class="user-info">Logged in as <span id="user-handle"></span></p>
-                </div>
-                <form id="logout-form">
-                    <button type="submit" class="secondary-button">Log out</button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Settings tabs -->
-        <div class="tabs" role="tablist">
-            <button type="button" class="tab-button active" data-tab="highline" role="tab">Highline ⬆️ and Highline ⬇️</button>
-            <button type="button" class="tab-button" data-tab="following-minus" role="tab">Following ➖</button>
+    <main class="settings">
+        <div class="segmented tabs" role="tablist">
+            <button type="button" class="tab-button active" data-tab="highline" role="tab" aria-selected="true">Highline ⬆️ and Highline ⬇️</button>
+            <button type="button" class="tab-button" data-tab="following-minus" role="tab" aria-selected="false">Following <span class="minus">➖</span></button>
         </div>
 
         <div id="tab-highline" class="tab-panel">
-        <!-- Feed Settings -->
-        <div class="card">
-            <h2>Feed Settings</h2>
-            <form id="settings-form">
-                <div class="compact-settings">
-                    <div class="compact-setting-group">
-                        <h3>Replies</h3>
-                        <p class="setting-description">Show only initial posts, or include replies as well</p>
-                        <div class="compact-options">
-                            <label class="compact-radio">
+            <section class="card">
+                <h2>Feed Settings</h2>
+                <form id="settings-form">
+                    <div class="setting">
+                        <div>
+                            <h3>Replies</h3>
+                            <p class="setting-description">Show only initial posts, or include replies as well</p>
+                        </div>
+                        <div class="segmented">
+                            <label>
                                 <input type="radio" id="include_replies_false" name="include_replies" value="false">
-                                <span class="radio-label">No replies</span>
+                                <span>No replies</span>
                             </label>
-                            <label class="compact-radio">
+                            <label>
                                 <input type="radio" id="include_replies_true" name="include_replies" value="true">
-                                <span class="radio-label">Include replies</span>
+                                <span>Include replies</span>
                             </label>
                         </div>
                     </div>
 
-                    <div class="compact-setting-group">
-                        <h3>Reposts</h3>
-                        <p class="setting-description">The feed can include some reposts. Currently, these are the ones most reposted by your follows, but you should only see them once per day.</p>
-                        <div class="compact-input-row">
-                            <input type="number" id="repost_percent" name="repost_percent" min="0" max="50">
-                            <span class="input-suffix">% of posts can be reposts</span>
+                    <div class="setting">
+                        <div>
+                            <h3>Reposts</h3>
+                            <p class="setting-description">The feed can include some reposts. Currently, these are the ones most reposted by your follows, but you should only see them once per day.</p>
+                        </div>
+                        <label class="setting-number">
+                            <input class="field" type="number" id="repost_percent" name="repost_percent" min="0" max="50" required>
+                            <span>% of posts can be reposts</span>
+                        </label>
+                    </div>
+
+                    <div class="setting">
+                        <div>
+                            <h3>Recent Posts (only for Highline ⬆️)</h3>
+                            <p class="setting-description">Before switching to the most engaged posts, the feed can show you an unfiltered view of a few of the latest posts.</p>
+                        </div>
+                        <label class="setting-number">
+                            <input class="field" type="number" id="num_recent_posts" name="num_recent_posts" min="0" max="1000" required>
+                            <span>newest posts shown first</span>
+                        </label>
+                    </div>
+
+                    <div class="setting">
+                        <div>
+                            <h3>Posts Per Account</h3>
+                            <p class="setting-description"><label for="posts_per_account">Number of most engaged posts to show per account per 24 hours by default</label></p>
+                        </div>
+                        <div class="setting-number">
+                            <input class="field" type="number" id="posts_per_account" name="posts_per_account" min="0" max="100" required>
                         </div>
                     </div>
 
-                    <div class="compact-setting-group">
-                        <h3>Recent Posts (only for Highline ⬆️)</h3>
-                        <p class="setting-description">Before switching to the most engaged posts, the feed can show you an unfiltered view of a few of the latest posts.</p>
-                        <div class="compact-input-row">
-                            <input type="number" id="num_recent_posts" name="num_recent_posts" min="0" max="1000">
-                            <span class="input-suffix">newest posts shown first</span>
-                        </div>
-                    </div>
-                </div>
+                    <button type="submit" class="primary-button">Save Settings</button>
+                </form>
+            </section>
 
-                <button type="submit" class="primary-button">Save Settings</button>
-            </form>
-        </div>
-
-        <div class="card">
-            <h2>Posts Per Account</h2>
-            <p class="setting-description">The Highline feeds show the most engaged posts per account. How many per account is based on a default combined with a possible override. E.g. a default of 3 will show you at most 3 posts per account, and if you add an override for a specific account you follow of -2, it'll only show you at most 1 from that account.</p>
-
-            <div class="default-setting">
-                <div class="setting-row">
-                    <input type="number" id="posts_per_account" name="posts_per_account" min="0" max="100">
-                    <label for="posts_per_account">
-                        <span class="description">Number of most engaged posts to show per account per 24 hours by default</span>
-                    </label>
-                    <button type="button" id="save-default" class="secondary-button">Save Default</button>
-                </div>
-            </div>
-            
-            <div id="existing-scores" style="margin-top: 24px;">
-                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 16px;">
-                    <div>
-                        <h3>Account-Specific Overrides</h3>
-                        <p class="setting-description">Set positive for more posts from this account, negative for less.</p>
-                    </div>
-                    <div class="sort-controls">
-                        <label for="score-sort" class="sort-label">Sort by:</label>
-                        <select id="score-sort" class="sort-select">
+            <section class="card">
+                <h2>Account-Specific Overrides</h2>
+                <p class="setting-description">The Highline feeds show the most engaged posts per account. How many per account is based on a default combined with a possible override. E.g. a default of 3 will show you at most 3 posts per account, and if you add an override for a specific account you follow of -2, it'll only show you at most 1 from that account.</p>
+                <div class="list-header">
+                    <p class="setting-description">Set positive for more posts from this account, negative for less.</p>
+                    <label class="sort">Sort by:
+                        <select id="score-sort" class="field">
                             <option value="handle">Handle</option>
                             <option value="score">Override Score</option>
                         </select>
-                    </div>
+                    </label>
                 </div>
-                <div id="scores-list" class="scores-list">
+                <div id="scores-list" class="list">
                     <div class="empty-state">Loading...</div>
                 </div>
-            </div>
 
-            <div class="add-score-section">
-                <h3>Add New Override</h3>
-                <form id="add-score-form">
-                    <div class="form-row">
-                        <input type="text" id="score-handle" name="handle" placeholder="Enter handle (e.g., alice.bsky.social)" required>
-                        <input type="number" id="score-value" name="score" min="-100" max="100" step="1" placeholder="Score (e.g. -2 or 5)" required>
+                <form id="add-score-form" class="add-form">
+                    <h3>Add New Override</h3>
+                    <div class="add-form-row">
+                        <input class="field" type="text" id="score-handle" name="handle" placeholder="Enter handle (e.g., alice.bsky.social)" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                        <input class="field" type="number" id="score-value" name="score" min="-10" max="10" step="1" placeholder="Score (e.g. -2 or 5)" required>
                         <button type="submit" class="primary-button">Add Override</button>
                     </div>
                     <div id="profile-preview" class="profile-preview" style="display: none;">
@@ -141,36 +145,32 @@
                         </div>
                     </div>
                 </form>
-            </div>
+            </section>
         </div>
-        </div><!-- /tab-highline -->
 
         <div id="tab-following-minus" class="tab-panel" hidden>
-        <!-- Following Minus mutes -->
-        <div class="card">
-            <h2>Muted Accounts</h2>
-            <p class="setting-description">For the Following ➖ feed: hide an account's reposts, or hide the account entirely. You can also set these from the app with "show less like this".</p>
+            <section class="card">
+                <h2>Muted Accounts</h2>
+                <p class="setting-description">For the Following <span class="minus">➖</span> feed: hide an account's reposts, or hide the account entirely. You can also set these from the app with "show less like this".</p>
 
-            <div id="mutes-list" class="scores-list">
-                <div class="empty-state">Loading...</div>
-            </div>
+                <div id="mutes-list" class="list">
+                    <div class="empty-state">Loading...</div>
+                </div>
 
-            <div class="add-score-section">
-                <h3>Add Muted Account</h3>
-                <form id="add-mute-form">
-                    <div class="form-row">
-                        <input type="text" id="mute-handle" name="handle" placeholder="Enter handle (e.g., alice.bsky.social)" required>
-                        <select id="mute-level" name="level" class="sort-select">
+                <form id="add-mute-form" class="add-form">
+                    <h3>Add Muted Account</h3>
+                    <div class="add-form-row">
+                        <input class="field" type="text" id="mute-handle" name="handle" placeholder="Enter handle (e.g., alice.bsky.social)" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                        <select id="mute-level" name="level" class="field">
                             <option value="hide_reposts">Hide reposts</option>
                             <option value="muted">Hide all</option>
                         </select>
                         <button type="submit" class="primary-button">Add</button>
                     </div>
                 </form>
-            </div>
+            </section>
         </div>
-        </div><!-- /tab-following-minus -->
-    </div>
+    </main>
 </div>
 
 <!-- Toast Notification -->

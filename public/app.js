@@ -1,3 +1,5 @@
+const LOGIN_ERROR = "Couldn't sign you in. Check your handle and try again."
+
 async function loadUserData() {
   try {
     const response = await fetch('/api/me')
@@ -105,22 +107,23 @@ function renderActorScores() {
   scoresList.innerHTML = sortedScores.map(score => {
     const displayName = score.handle ? `@${score.handle}` : score.did
     return `
-      <div class="score-item" data-did="${score.did}">
-        <div class="score-info">
-          <span class="score-value ${score.score > 0 ? 'positive' : 'negative'}">${score.score > 0 ? '+' : ''}${score.score}</span>
-          <span class="score-handle">${displayName}</span>
-        </div>
-        <div class="score-actions">
-          <button class="secondary-button edit-score" data-did="${score.did}" data-handle="${score.handle}" data-score="${score.score}">Edit</button>
-          <button class="secondary-button remove-score" data-did="${score.did}">Remove</button>
+      <div class="list-row" data-did="${score.did}">
+        <span class="list-name">${displayName}</span>
+        <div class="list-actions">
+          <div class="stepper">
+            <button type="button" data-step="-1" aria-label="Decrease">−</button>
+            <span class="stepper-value" aria-live="polite">${formatScore(score.score)}</span>
+            <button type="button" data-step="1" aria-label="Increase">+</button>
+          </div>
+          <button type="button" class="text-button remove-score" data-did="${score.did}">Remove</button>
         </div>
       </div>
     `
   }).join('')
   
   // Add event listeners
-  scoresList.querySelectorAll('.edit-score').forEach(btn => {
-    btn.addEventListener('click', handleEditScore)
+  scoresList.querySelectorAll('.stepper button').forEach(btn => {
+    btn.addEventListener('click', handleStepScore)
   })
   
   scoresList.querySelectorAll('.remove-score').forEach(btn => {
@@ -128,14 +131,23 @@ function renderActorScores() {
   })
 }
 
+function formatScore(score) {
+  return score > 0 ? `+${score}` : `−${Math.abs(score)}`
+}
+
 function showLoginView() {
-  document.getElementById('login-view').style.display = 'block'
-  document.getElementById('settings-view').style.display = 'none'
+  document.getElementById('login-view').hidden = false
+  document.getElementById('settings-view').hidden = true
+
+  // The OAuth callback redirects to /?error when it fails
+  if (new URLSearchParams(window.location.search).has('error')) {
+    document.getElementById('login-error').textContent = LOGIN_ERROR
+  }
 }
 
 function showSettingsView() {
-  document.getElementById('login-view').style.display = 'none'
-  document.getElementById('settings-view').style.display = 'block'
+  document.getElementById('login-view').hidden = true
+  document.getElementById('settings-view').hidden = false
 }
 
 // Form handlers
@@ -157,11 +169,11 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     if (data.url) {
       window.location.href = data.url
     } else {
-      document.getElementById('login-error').textContent = data.error || 'Login failed'
+      document.getElementById('login-error').textContent = data.error || LOGIN_ERROR
     }
   } catch (error) {
     console.error('Error during login:', error)
-    document.getElementById('login-error').textContent = 'Login failed'
+    document.getElementById('login-error').textContent = LOGIN_ERROR
   }
 })
 
@@ -194,62 +206,23 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
   const num_recent_posts = formData.get('num_recent_posts')
 
   try {
-    await fetch('/api/settings', {
+    const response = await fetch('/api/settings', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
         include_replies: include_replies,
-        posts_per_account: document.getElementById('posts_per_account').value, // Get from separate input
+        posts_per_account: formData.get('posts_per_account'),
         repost_percent: repost_percent,
         num_recent_posts: num_recent_posts,
       })
     })
+    if (!response.ok) throw new Error(`Status ${response.status}`)
     showToast('Settings updated', false);
   } catch (error) {
     console.error('Error saving settings:', error);
     showToast('Failed to save settings', true);
-  }
-})
-
-// Handle separate save button for default posts per account
-document.getElementById('save-default').addEventListener('click', async () => {
-  const postsPerAccount = document.getElementById('posts_per_account').value
-  
-  if (!postsPerAccount || postsPerAccount < 0 || postsPerAccount > 100) {
-    showToast('Posts per account must be between 0 and 100', true)
-    return
-  }
-
-  try {
-    // Get current settings first
-    const response = await fetch('/api/me')
-    if (!response.ok) {
-      throw new Error('Failed to get current settings')
-    }
-    
-    const data = await response.json()
-    const currentSettings = data.settings
-    
-    // Update just the posts_per_account
-    await fetch('/api/settings', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        include_replies: currentSettings.include_replies,
-        posts_per_account: parseInt(postsPerAccount),
-        repost_percent: currentSettings.repost_percent,
-        num_recent_posts: currentSettings.num_recent_posts,
-      })
-    })
-    
-    showToast('Default posts per account updated')
-  } catch (error) {
-    console.error('Error saving default posts per account:', error)
-    showToast('Failed to save default setting', true)
   }
 })
 
@@ -378,7 +351,7 @@ function showProfileError(message) {
   document.getElementById('profile-avatar').src = ''
   name.textContent = message
   document.getElementById('profile-handle-display').textContent = ''
-  document.getElementById('current-score').textContent = '0'
+  document.getElementById('current-score').textContent = ''
   
   currentLookupDid = null
 }
@@ -444,11 +417,6 @@ document.getElementById('add-score-form').addEventListener('submit', async (e) =
     return
   }
   
-  if (isNaN(scoreValue) || scoreValue < -100 || scoreValue > 100) {
-    showToast('Score must be between -100 and 100', true)
-    return
-  }
-  
   try {
     const response = await fetch('/api/actor-scores', {
       method: 'POST',
@@ -475,22 +443,28 @@ document.getElementById('add-score-form').addEventListener('submit', async (e) =
   }
 })
 
-async function handleEditScore(event) {
-  const button = event.target
-  const did = button.dataset.did
-  const handle = button.dataset.handle
-  const currentScore = parseInt(button.dataset.score)
-  
-  const newScore = prompt(`Enter new score for @${handle}:`, currentScore)
-  
-  if (newScore === null) return // Cancelled
-  
-  const score = parseInt(newScore)
-  if (isNaN(score) || score < -100 || score > 100) {
-    showToast('Score must be between -100 and 100', true)
-    return
-  }
-  
+const MAX_SCORE = 10
+const pendingScoreSaves = {}
+
+function handleStepScore(event) {
+  const row = event.target.closest('.list-row')
+  const did = row.dataset.did
+  const step = parseInt(event.target.dataset.step)
+  const entry = currentActorScores.find(s => s.did === did)
+
+  // 0 means no override, so step over it
+  const score = entry.score + step || step
+  if (Math.abs(score) > MAX_SCORE) return
+
+  entry.score = score
+  row.querySelector('.stepper-value').textContent = formatScore(score)
+
+  // Save once the clicks stop
+  clearTimeout(pendingScoreSaves[did])
+  pendingScoreSaves[did] = setTimeout(() => saveScore(did, score), 400)
+}
+
+async function saveScore(did, score) {
   try {
     const response = await fetch('/api/actor-scores', {
       method: 'POST',
@@ -500,24 +474,25 @@ async function handleEditScore(event) {
     
     if (response.ok) {
       showToast('Score updated successfully')
-      await loadActorScores()
     } else {
       const data = await response.json()
       showToast(data.error, true)
+      await loadActorScores()
     }
   } catch (error) {
     console.error('Error updating score:', error)
     showToast('Error updating score', true)
+    await loadActorScores()
   }
 }
 
 async function handleRemoveScore(event) {
   const button = event.target
   const did = button.dataset.did
-  const scoreItem = button.closest('.score-item')
-  const handle = scoreItem.querySelector('.score-handle').textContent
+  const handle = button.closest('.list-row').querySelector('.list-name').textContent
   
   if (!confirm(`Remove override for ${handle}?`)) return
+  clearTimeout(pendingScoreSaves[did])
   
   try {
     const response = await fetch('/api/actor-scores', {
@@ -587,17 +562,17 @@ function renderMutes() {
     const level = m.muted ? 'muted' : 'hide_reposts'
     const label = m.muted ? 'Hidden entirely' : 'Reposts hidden'
     return `
-      <div class="score-item" data-did="${m.did}">
-        <div class="score-info">
-          <span class="score-value negative">${label}</span>
-          <span class="score-handle">${displayName}</span>
+      <div class="list-row" data-did="${m.did}">
+        <div>
+          <span class="list-name">${displayName}</span>
+          <div class="setting-description">${label}</div>
         </div>
-        <div class="score-actions">
-          <select class="sort-select mute-level-select" data-did="${m.did}">
+        <div class="list-actions">
+          <select class="field mute-level-select" data-did="${m.did}">
             <option value="hide_reposts" ${level === 'hide_reposts' ? 'selected' : ''}>Hide reposts</option>
             <option value="muted" ${level === 'muted' ? 'selected' : ''}>Hide all</option>
           </select>
-          <button class="secondary-button remove-mute" data-did="${m.did}">Remove</button>
+          <button type="button" class="text-button remove-mute" data-did="${m.did}">Remove</button>
         </div>
       </div>
     `
@@ -634,8 +609,7 @@ async function handleChangeMuteLevel(event) {
 
 async function handleRemoveMute(event) {
   const did = event.target.dataset.did
-  const item = event.target.closest('.score-item')
-  const handle = item.querySelector('.score-handle').textContent
+  const handle = event.target.closest('.list-row').querySelector('.list-name').textContent
 
   if (!confirm(`Remove mute for ${handle}?`)) return
 
@@ -683,7 +657,10 @@ document.getElementById('add-mute-form').addEventListener('submit', async (e) =>
 document.querySelectorAll('.tab-button').forEach(btn => {
   btn.addEventListener('click', () => {
     const tab = btn.dataset.tab
-    document.querySelectorAll('.tab-button').forEach(b => b.classList.toggle('active', b === btn))
+    document.querySelectorAll('.tab-button').forEach(b => {
+      b.classList.toggle('active', b === btn)
+      b.setAttribute('aria-selected', b === btn)
+    })
     document.querySelectorAll('.tab-panel').forEach(p => {
       p.hidden = p.id !== `tab-${tab}`
     })

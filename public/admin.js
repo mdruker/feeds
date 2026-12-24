@@ -224,19 +224,19 @@ document.getElementById('news-post-url').addEventListener('input', async (e) => 
   
   // Show loading state
   uriField.value = 'Converting...'
-  uriField.style.backgroundColor = '#f8f9fa'
+  uriField.style.backgroundColor = 'var(--subtle-background)'
   
   // Debounced conversion after 500ms
   conversionTimeout = setTimeout(async () => {
     try {
       const atUri = await convertPostUrlToUri(url)
       uriField.value = atUri
-      uriField.style.backgroundColor = '#e8f5e8' // Light green
+      uriField.style.backgroundColor = 'var(--success-background)'
       showToast('URL converted to AT URI successfully')
     } catch (error) {
       console.warn('URL conversion failed:', error)
       uriField.value = ''
-      uriField.style.backgroundColor = '#ffe6e6' // Light red
+      uriField.style.backgroundColor = 'var(--danger-background)'
       showToast(`Conversion failed: ${error.message}`, true)
     }
   }, 500)
