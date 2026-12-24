@@ -282,12 +282,13 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
   }
 }
 
-// Record embeds can also quote lists, feeds, and starter packs.
+// Record embeds can also quote lists, feeds, and starter packs. Records aren't
+// validated upstream, so any field can be missing whatever its type says.
 export function quotedPostUri(embed: PostRecord['embed']): string | undefined {
-  const uri = isRecordEmbed(embed) ? embed.record.uri
-    : isRecordWithMediaEmbed(embed) ? embed.record.record.uri
+  const uri: unknown = isRecordEmbed(embed) ? embed.record?.uri
+    : isRecordWithMediaEmbed(embed) ? embed.record?.record?.uri
     : undefined
-  return uri?.includes(`/${ids.AppBskyFeedPost}/`) ? uri : undefined
+  return typeof uri === 'string' && uri.includes(`/${ids.AppBskyFeedPost}/`) ? uri : undefined
 }
 
 function hostnameFromUri(uri: string | undefined): string | undefined {

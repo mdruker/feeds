@@ -26,3 +26,16 @@ test('posts without a record embed are not quotes', () => {
   assert.equal(quotedPostUri(undefined), undefined)
   assert.equal(quotedPostUri({ $type: 'app.bsky.embed.external', external: { uri: 'https://example.com', title: '', description: '' } }), undefined)
 })
+
+test('malformed embeds are not quotes', () => {
+  // Jetstream doesn't validate records, so an embed can have a $type and nothing else.
+  const malformed: any[] = [
+    { $type: 'app.bsky.embed.record' },
+    { $type: 'app.bsky.embed.record', record: null },
+    { $type: 'app.bsky.embed.record', record: { uri: 42 } },
+    { $type: 'app.bsky.embed.recordWithMedia' },
+    { $type: 'app.bsky.embed.recordWithMedia', record: {} },
+    { $type: 'app.bsky.embed.recordWithMedia', record: strongRef(postUri) },
+  ]
+  for (const embed of malformed) assert.equal(quotedPostUri(embed), undefined)
+})
