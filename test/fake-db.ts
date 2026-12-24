@@ -1,13 +1,13 @@
 import { CompiledQuery, DatabaseConnection, DummyDriver, Kysely, MysqlAdapter, MysqlIntrospector, MysqlQueryCompiler } from 'kysely'
 import { Database } from '../src/db/database'
 
-// A DB that answers every query with no rows and records what was sent.
-export function recordingDb(): { db: Database, queries: CompiledQuery[] } {
+// A DB that records what was sent and answers with whatever rows it's given.
+export function fakeDb(answer: (query: CompiledQuery) => unknown[] = () => []): { db: Database, queries: CompiledQuery[] } {
   const queries: CompiledQuery[] = []
   const connection: DatabaseConnection = {
     executeQuery: async (query) => {
       queries.push(query)
-      return { rows: [] }
+      return { rows: answer(query) as any[] }
     },
     streamQuery: async function* () {},
   }

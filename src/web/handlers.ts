@@ -10,7 +10,7 @@ import { sessionHasAdminPermission } from './utils'
 import { allShortnames } from '../algos'
 import * as followingMinus from '../algos/following-minus'
 import { sql } from 'kysely'
-import { PUBLIC_SOURCES, activeService, measureLag, switchCursorUs } from '../util/jetstream'
+import { PUBLIC_SOURCES, activeService, measureLag, switchCursorUs, workerLagMs } from '../util/jetstream'
 
 type Session = { did: string }
 
@@ -390,12 +390,10 @@ export const webRouter = (ctx: AppContext) => {
     if (!(await requireAdmin(req, res))) return
 
     const rows = await ctx.db.selectFrom('sub_state').selectAll().execute()
-    const active = activeService(rows)
-    const activeRow = rows.find((row) => row.service === active)
 
     return res.json({
-      active,
-      contentLagMs: activeRow?.content_time_us ? Date.now() - activeRow.content_time_us / 1000 : null,
+      active: activeService(rows),
+      contentLagMs: workerLagMs(rows) ?? null,
       sources: PUBLIC_SOURCES,
     })
   }))

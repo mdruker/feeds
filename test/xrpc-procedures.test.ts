@@ -5,7 +5,7 @@ import { DidResolver } from '@atproto/identity'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import FeedGenerator from '../src/server'
 import * as followingChron from '../src/algos/following-chron'
-import { recordingDb } from './fake-db'
+import { fakeDb } from './fake-db'
 
 const serviceDid = 'did:web:feeds.test'
 const userDid = 'did:plc:testuser'
@@ -22,7 +22,7 @@ async function serviceJwt(keypair: Secp256k1Keypair, lxm: string): Promise<strin
 test('a seen interaction advances the user\'s feed cursor', async () => {
   const keypair = await Secp256k1Keypair.create()
   const didResolver = { resolveAtprotoKey: async () => keypair.did() } as unknown as DidResolver
-  const { db, queries } = recordingDb()
+  const { db, queries } = fakeDb()
 
   const gen = FeedGenerator.create({
     port: 0,

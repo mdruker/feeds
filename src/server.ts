@@ -8,6 +8,7 @@ import sendInteractions from './methods/send-interactions'
 import describeGenerator from './methods/describe-generator'
 import { createDb, Database, migrateToLatest, pingDb, getPendingMigrations } from './db/database'
 import { checkReadiness } from './health'
+import { Status, ingestStatus } from './status'
 import { FirehoseSubscription } from './subscription'
 import { AppContext, Config } from './config'
 import wellKnown from './well-known'
@@ -115,6 +116,17 @@ export class FeedGenerator {
       })
       res.status(statusCode).json(body)
     })
+
+    const statusRoute = (check: (db: Database) => Promise<Status>): express.Handler => async (_req, res) => {
+      try {
+        const { statusCode, body } = await check(db)
+        res.status(statusCode).json(body)
+      } catch (err) {
+        console.error('status check failed:', err)
+        res.status(503).json({ status: 'error' })
+      }
+    }
+    app.get('/status/ingest', statusRoute(ingestStatus))
 
     feedGeneration(server, ctx)
     sendInteractions(server, ctx)

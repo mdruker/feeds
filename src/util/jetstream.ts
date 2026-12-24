@@ -27,6 +27,16 @@ export function activeService(rows: { service: string, active: boolean | null }[
   return rows.find((row) => row.active)?.service ?? DEFAULT_SERVICE
 }
 
+// How far behind real time the worker is, or undefined before its first batch.
+// Keeps growing while the worker is stuck, since only a commit moves it.
+export function workerLagMs(
+  rows: { service: string, active: boolean | null, content_time_us: number | null }[],
+  now: number = Date.now(),
+): number | undefined {
+  const contentTimeUs = rows.find((row) => row.service === activeService(rows))?.content_time_us
+  return contentTimeUs ? now - contentTimeUs / 1000 : undefined
+}
+
 // Extra history to replay when switching, to cover error in the lag estimates.
 // Re-delivered records are idempotent.
 const SWITCH_MARGIN_MS = 10 * 60_000

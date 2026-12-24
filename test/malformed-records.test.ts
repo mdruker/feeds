@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FirehoseSubscription } from '../src/subscription'
 import { OperationsByType, opsByTypeClean } from '../src/util/subscription'
-import { recordingDb } from './fake-db'
+import { fakeDb } from './fake-db'
 
 const createdAt = new Date().toISOString()
 const postUri = 'at://did:plc:author/app.bsky.feed.post/3abc'
@@ -10,7 +10,7 @@ const create = (rkey: string, record: object) =>
   ({ uri: `at://did:plc:a/c/${rkey}`, cid: 'bafy', author: 'did:plc:a', record: { createdAt, ...record } as any })
 
 async function handle(ops: Partial<OperationsByType>) {
-  const { db, queries } = recordingDb()
+  const { db, queries } = fakeDb()
   await new FirehoseSubscription(db).handleOps({ ...opsByTypeClean(), ...ops }, db)
   return (sqlStart: string) => queries.find((query) => query.sql.startsWith(sqlStart))?.parameters ?? []
 }
