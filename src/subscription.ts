@@ -76,7 +76,7 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
 
     // Create new follow relationships we don't know about.
     const followsToCreate = ops.follows.creates
-      .filter((x) => actors.has(x.author))
+      .filter((x) => actors.has(x.author) && asString(x.record.subject))
       .map((followCreate) => {
         return {
           uri: followCreate.uri,
@@ -142,22 +142,22 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
 
         let properties: PostProperties = {
           has_link:
-            create.record.facets?.some(
-              facet =>
-                facet.features.some(feature =>
-                  isLink(feature)))
+            hasLinkFacet(create.record.facets)
             || isExternalEmbed(create.record.embed)
             || undefined
         }
+
+        const replyParentUri = asString(create.record.reply?.parent?.uri)
+        const replyRootUri = asString(create.record.reply?.root?.uri)
 
         let newVar: Post = {
           uri: create.uri,
           cid: create.cid,
           author_did: create.author,
-          reply_parent_uri: create.record.reply?.parent?.uri,
-          reply_parent_did: hostnameFromUri(create.record.reply?.parent?.uri),
-          reply_root_uri: create.record.reply?.root?.uri,
-          reply_root_did: hostnameFromUri(create.record.reply?.root?.uri),
+          reply_parent_uri: replyParentUri,
+          reply_parent_did: hostnameFromUri(replyParentUri),
+          reply_root_uri: replyRootUri,
+          reply_root_did: hostnameFromUri(replyRootUri),
           indexed_at: createdAt,
           engagement_count: 0,
           properties: JSON.stringify(properties),
@@ -178,14 +178,14 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
     debugLog(`Inserted new posts in db at ${Math.round(performance.now() - t0)}`)
 
     let postsToUpdateReplyCounts = ops.posts.creates
-      .map((x) => x.record.reply?.parent?.uri)
+      .map((x) => asString(x.record.reply?.parent?.uri))
       .filter((x) => x != null)
     let postsToLike = ops.likes.creates
-      .filter((x) => x.record.subject != null)
-      .map((x) => x.record.subject.uri)
+      .map((x) => asString(x.record.subject?.uri))
+      .filter((x) => x != null)
     let postsToRepost = ops.reposts.creates
-      .filter((x) => x.record.subject != null)
-      .map((x) => x.record.subject.uri)
+      .map((x) => asString(x.record.subject?.uri))
+      .filter((x) => x != null)
     let postsToQuote = ops.posts.creates
       .map((x) => quotedPostUri(x.record.embed))
       .filter((x) => x != null)
@@ -243,6 +243,7 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
 
     // Handle repost creates
     const repostsToCreate = ops.reposts.creates
+      .filter(create => asString(create.record.subject?.uri))
       .filter(create => new Date(create.record.createdAt) > archivedPostCutoff)
       .map((create) => {
         let createdAt = new Date(create.record.createdAt)
@@ -282,13 +283,24 @@ export class FirehoseSubscription extends FirehoseSubscriptionBase {
   }
 }
 
-// Record embeds can also quote lists, feeds, and starter packs. Records aren't
-// validated upstream, so any field can be missing whatever its type says.
+// Records aren't validated upstream, so any field can be missing or the wrong
+// type, whatever its TypeScript type says.
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function hasLinkFacet(facets: PostRecord['facets']): boolean {
+  return Array.isArray(facets) && facets.some((facet) =>
+    Array.isArray(facet?.features) && facet.features.some((feature) => isLink(feature)))
+}
+
+// Record embeds can also quote lists, feeds, and starter packs.
 export function quotedPostUri(embed: PostRecord['embed']): string | undefined {
-  const uri: unknown = isRecordEmbed(embed) ? embed.record?.uri
-    : isRecordWithMediaEmbed(embed) ? embed.record?.record?.uri
-    : undefined
-  return typeof uri === 'string' && uri.includes(`/${ids.AppBskyFeedPost}/`) ? uri : undefined
+  const uri = asString(
+    isRecordEmbed(embed) ? embed.record?.uri
+      : isRecordWithMediaEmbed(embed) ? embed.record?.record?.uri
+      : undefined)
+  return uri?.includes(`/${ids.AppBskyFeedPost}/`) ? uri : undefined
 }
 
 function hostnameFromUri(uri: string | undefined): string | undefined {
