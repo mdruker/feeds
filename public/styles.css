@@ -11,12 +11,15 @@
     --subtle-background: #f6f8fb;
     --track-background: #e8edf3;
     --selected-background: #ffffff;
+    --button-background: #dfeafa;
+    --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23586474' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
     --border-color: #dfe5ec;
     --control-border: #8592a3;
     --text-primary: #17202b;
     --text-secondary: #586474;
     --success-background: #e8f5e8;
     --success-border: #4caf50;
+    --success-text: #1b6e34;
     --warning-background: #fff8e1;
     --warning-border: #ffb300;
     --danger-background: #ffebee;
@@ -39,12 +42,15 @@
         --subtle-background: #1d2530;
         --track-background: #0f141a;
         --selected-background: #435265;
+        --button-background: #26384f;
+        --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3afbf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
         --border-color: #2b3542;
         --control-border: #66758a;
         --text-primary: #eef2f6;
         --text-secondary: #a3afbf;
         --success-background: #12301f;
         --success-border: #3d8b58;
+        --success-text: #7fd69b;
         --warning-background: #36290f;
         --warning-border: #a67c1f;
         --danger-background: #3a1a1c;
@@ -270,6 +276,15 @@ button {
     color: var(--text-primary);
     font-family: inherit;
     font-size: 16px;
+}
+
+select.field {
+    appearance: none;
+    padding-right: 38px;
+    background-image: var(--caret);
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 16px;
 }
 
 .field:placeholder-shown {
@@ -547,29 +562,40 @@ button {
 .stepper {
     display: flex;
     align-items: center;
-    border: 1px solid var(--control-border);
-    border-radius: 8px;
+    gap: 6px;
 }
 
 .stepper button {
-    width: 44px;
-    min-height: 42px;
+    width: 40px;
+    min-height: 40px;
     padding: 0;
-    background: none;
-    color: var(--text-primary);
-    font-size: 18px;
+    background: var(--button-background);
+    color: var(--link-color);
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1;
 }
 
 .stepper button:hover {
-    background: var(--track-background);
+    background: var(--primary-color);
+    color: var(--on-primary);
 }
 
 .stepper-value {
-    min-width: 32px;
+    min-width: 44px;
+    padding: 4px 0;
+    border-radius: 8px;
+    background: var(--success-background);
+    color: var(--success-text);
     text-align: center;
-    font-size: 15px;
-    font-weight: 500;
+    font-size: 16px;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
+}
+
+.stepper-value.negative {
+    background: var(--danger-background);
+    color: var(--danger-text);
 }
 
 .add-form {

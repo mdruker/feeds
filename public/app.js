@@ -112,7 +112,7 @@ function renderActorScores() {
         <div class="list-actions">
           <div class="stepper">
             <button type="button" data-step="-1" aria-label="Decrease">−</button>
-            <span class="stepper-value" aria-live="polite">${formatScore(score.score)}</span>
+            <span class="stepper-value ${score.score < 0 ? 'negative' : ''}" aria-live="polite">${formatScore(score.score)}</span>
             <button type="button" data-step="1" aria-label="Increase">+</button>
           </div>
           <button type="button" class="text-button remove-score" data-did="${score.did}">Remove</button>
@@ -457,7 +457,9 @@ function handleStepScore(event) {
   if (Math.abs(score) > MAX_SCORE) return
 
   entry.score = score
-  row.querySelector('.stepper-value').textContent = formatScore(score)
+  const value = row.querySelector('.stepper-value')
+  value.textContent = formatScore(score)
+  value.classList.toggle('negative', score < 0)
 
   // Save once the clicks stop
   clearTimeout(pendingScoreSaves[did])
