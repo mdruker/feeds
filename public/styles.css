@@ -278,7 +278,8 @@ button {
     font-size: 16px;
 }
 
-select.field {
+/* Dropdowns, on both pages */
+select:not([multiple]):not([size]) {
     appearance: none;
     padding-right: 38px;
     background-image: var(--caret);
